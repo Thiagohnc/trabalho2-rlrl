@@ -1,0 +1,96 @@
+"""DQN (Mnih et al. 2015): replay buffer, Q-networks and training loop.
+
+These are skeletons: signatures may be changed, as long as the experiments of the statement can be
+run. Use only PyTorch / NumPy building blocks (nn.Linear, nn.Conv2d, optimizers, losses); do not
+use ready-made RL libraries (Stable-Baselines3, TorchRL, CleanRL, ...).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+
+class ReplayBuffer:
+    """Uniform experience replay with fixed capacity (oldest transitions are overwritten).
+
+    Stores transitions (obs, action, reward, next_obs, done) as NumPy arrays and samples
+    mini-batches uniformly at random. For stacked uint8 frames, mind the memory: an 84x84x4
+    state is 28 kB, so storing obs and next_obs separately costs 56 kB per transition.
+    """
+
+    def __init__(self, capacity: int, obs_shape: tuple, obs_dtype, seed=None):
+        raise NotImplementedError
+
+    def add(self, obs, action: int, reward: float, next_obs, done: bool):
+        raise NotImplementedError
+
+    def sample(self, batch_size: int):
+        """Returns arrays (obs, actions, rewards, next_obs, dones), each with batch_size rows."""
+        raise NotImplementedError
+
+
+class MLPQNetwork(nn.Module):
+    """Q-network for the compact state: (B, 114) float -> (B, n_actions).
+
+    `hidden` is the size of the last hidden layer, which must match the CNN's (see the
+    statement) so the learned representations can be compared.
+    """
+
+    def __init__(self, n_inputs: int, n_actions: int, hidden: int = 512):
+        super().__init__()
+        raise NotImplementedError
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        raise NotImplementedError
+
+
+class CNNQNetwork(nn.Module):
+    """Q-network for the raw state: (B, stack, H, W) uint8 frames -> (B, n_actions).
+
+    The Nature architecture is a good starting point. `hidden` is the size of the last hidden
+    layer (512 in the article).
+    """
+
+    def __init__(self, in_shape: tuple, n_actions: int, hidden: int = 512):
+        super().__init__()
+        raise NotImplementedError
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        raise NotImplementedError
+
+
+@dataclass
+class DQNConfig:
+    total_steps: int = 500_000  # agent steps (x4 emulator frames with frameskip 4)
+    buffer_size: int = 100_000
+    batch_size: int = 32
+    lr: float = 1e-4
+    gamma: float = 0.99
+    eps_start: float = 1.0
+    eps_end: float = 0.1
+    eps_decay_steps: int = 100_000  # linear decay from eps_start to eps_end
+    learning_starts: int = 10_000  # steps of experience before the first update
+    train_freq: int = 4  # agent steps between gradient updates
+    target_update: int = 1_000  # agent steps between target-network updates
+    clip_reward: bool = True
+    seed: int = 0
+    device: str = "cpu"  # "cuda" or "mps" if available
+
+
+def train(env, q_net: nn.Module, cfg: DQNConfig, log_path: Path | None = None):
+    """Train q_net on env with DQN and return (q_net, history).
+
+    Must implement: epsilon-greedy exploration, the replay buffer, a target network updated every
+    cfg.target_update steps, reward clipping to {-1, 0, 1}, and the TD target
+    r + gamma * (1 - done) * max_a' Q_target(s', a'). Treat info["life_lost"] as terminal in the
+    target (but keep playing until the episode ends).
+
+    history should hold what the statement's metrics need, e.g. the return and length of each
+    episode, and the average max_a Q(s, a) over a fixed set of held-out states along training.
+    """
+    raise NotImplementedError

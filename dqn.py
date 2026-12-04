@@ -53,31 +53,50 @@ class ReplayBuffer:
 class MLPQNetwork(nn.Module):
     """Q-network for the compact state: (B, 114) float -> (B, n_actions).
 
-    `hidden` is the size of the last hidden layer, which must match the CNN's (see the
+    `emb_size` is the size of the last hidden layer, which must match the CNN's (see the
     statement) so the learned representations can be compared.
     """
 
-    def __init__(self, n_inputs: int, n_actions: int, hidden: int = 512):
+    def __init__(self, n_inputs: int, n_actions: int, hidden: int = 512, emb_size: int = 512):
         super().__init__()
-        raise NotImplementedError
+        self.encoder = nn.Sequential(
+            nn.Linear(n_inputs, hidden),
+            nn.ReLU(),
+            nn.Linear(hidden, hidden),
+            nn.ReLU(),
+            nn.Linear(hidden, emb_size),
+            nn.ReLU()
+        )
+        self.q = nn.Linear(emb_size, n_actions)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        raise NotImplementedError
+        return self.q(self.encoder(x))
 
 
 class CNNQNetwork(nn.Module):
     """Q-network for the raw state: (B, stack, H, W) uint8 frames -> (B, n_actions).
 
-    The Nature architecture is a good starting point. `hidden` is the size of the last hidden
+    The Nature architecture is a good starting point. `emb_size` is the size of the last hidden
     layer (512 in the article).
     """
 
-    def __init__(self, in_shape: tuple, n_actions: int, hidden: int = 512):
+    def __init__(self, n_actions: int, emb_size: int = 512):
         super().__init__()
-        raise NotImplementedError
+        self.encoder = nn.Sequential(
+            nn.Conv2d(4, 32, kernel_size=8, stride=4),
+            nn.ReLU(),
+            nn.Conv2d(32, 64, kernel_size=4, stride=2),
+            nn.ReLU(),
+            nn.Conv2d(64, 64, kernel_size=3, stride=1),
+            nn.ReLU(),
+            nn.Flatten(),
+            nn.Linear(3136, emb_size),
+            nn.ReLU()
+        )
+        self.q = nn.Linear(emb_size, n_actions)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        raise NotImplementedError
+        return self.q(self.encoder(x))
 
 
 @dataclass

@@ -7,6 +7,7 @@ use ready-made RL libraries (Stable-Baselines3, TorchRL, CleanRL, ...).
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from pathlib import Path
 import random
@@ -24,7 +25,10 @@ class ReplayBuffer:
     state is 28 kB, so storing obs and next_obs separately costs 56 kB per transition.
     """
 
-    def __init__(self, capacity: int, obs_shape: tuple, obs_dtype, seed=None):
+    def __init__(self, capacity: int, obs_sample, seed, device):
+        obs_shape = obs_sample.shape
+        obs_dtype = torch.tensor(obs_sample).dtype
+
         self.capacity = capacity
         self.obs = torch.empty(capacity, *obs_shape, dtype=obs_dtype).cpu()
         self.actions = torch.empty(capacity, dtype=torch.int64).cpu()
@@ -33,6 +37,7 @@ class ReplayBuffer:
         self.dones = torch.empty(capacity, dtype=torch.bool).cpu()
         self.count = 0
         self.rng = random.Random(seed)
+        self.device = device
 
     def add(self, obs, action: int, reward: float, next_obs, done: bool):
         # considerando que obs e action são tensores
@@ -48,11 +53,11 @@ class ReplayBuffer:
         """Returns arrays (obs, actions, rewards, next_obs, dones), each with batch_size rows."""
         indices = self.rng.sample(range(min(self.count, self.capacity)), batch_size)
         return (
-            self.obs[indices].to('cuda'),
-            self.actions[indices].to('cuda'),
-            self.rewards[indices].to('cuda'),
-            self.next_obs[indices].to('cuda'),
-            self.dones[indices].to('cuda')
+            self.obs[indices].to(self.device),
+            self.actions[indices].to(self.device),
+            self.rewards[indices].to(self.device),
+            self.next_obs[indices].to(self.device),
+            self.dones[indices].to(self.device)
         )
 class MLPQNetwork(nn.Module):
     """Q-network for the compact state: (B, 114) float -> (B, n_actions).
@@ -118,11 +123,11 @@ class DQNConfig:
     target_update: int = 1_000  # agent steps between target-network updates
     clip_reward: bool = True
     seed: int = 0
-    device: str = "cpu"  # "cuda" or "mps" if available
+    device: str = "cuda"  # "cuda" or "mps" if available
 
 
-def train(env, q_net: nn.Module, cfg: DQNConfig, log_path: Path | None = None):
-    """Train q_net on env with DQN and return (q_net, history).
+def train(env, model: nn.Module, cfg: DQNConfig, log_path: Path | None = None):
+    """Train model on env with DQN and return (model, history).
 
     Must implement: epsilon-greedy exploration, the replay buffer, a target network updated every
     cfg.target_update steps, reward clipping to {-1, 0, 1}, and the TD target
@@ -132,4 +137,69 @@ def train(env, q_net: nn.Module, cfg: DQNConfig, log_path: Path | None = None):
     history should hold what the statement's metrics need, e.g. the return and length of each
     episode, and the average max_a Q(s, a) over a fixed set of held-out states along training.
     """
-    raise NotImplementedError
+    master_rng = random.Random(cfg.seed)
+    rng = random.Random(master_rng.getrandbits(64))
+
+    model = model.to(cfg.device)
+
+    target_model = copy.deepcopy(model)
+    target_model.eval()
+    target_model.requires_grad_(False)
+
+    buffer = ReplayBuffer(capacity = cfg.buffer_size,
+                          obs_sample = env.observation_space.sample(),
+                          seed = master_rng.getrandbits(64),
+                          device = cfg.device)
+
+    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr)
+
+    eps = cfg.eps_start
+
+    episode_reward = 0
+
+    last_observation, info = env.reset()
+    for step in range(1, cfg.total_steps + 1):
+        with torch.no_grad():
+            if rng.random() < eps:
+                action = env.action_space.sample()
+            else:
+                action = model(torch.tensor(last_observation).to(cfg.device)).argmax().item()
+            observation, reward, terminated, truncated, info = env.step(action)
+            done = terminated or truncated or info["life_lost"]
+
+            episode_reward += reward
+            r = np.sign(reward) if cfg.clip_reward else reward
+            buffer.add(last_observation, action, r, observation, done)
+
+            if terminated or truncated:
+                observation, info = env.reset()
+                print(f"{step},{episode_reward}")
+                episode_reward = 0
+
+            last_observation = observation
+
+        if eps > cfg.eps_end:
+            step_size = (cfg.eps_start - cfg.eps_end) / cfg.eps_decay_steps
+            eps = max(cfg.eps_end, eps - step_size)
+
+        if step >= cfg.learning_starts and step % cfg.train_freq == 0:
+            obs, actions, rewards, next_obs, dones = buffer.sample(cfg.batch_size)
+            
+            q = model(obs)
+            q = q.gather(1, actions.unsqueeze(1)).squeeze(1)
+
+            with torch.no_grad():
+                next_q = target_model(next_obs)
+                next_q = next_q.max(1).values
+
+            target_q = rewards + cfg.gamma * next_q * (~dones).float()
+            loss = ((q - target_q) ** 2).mean()
+            
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+        if step % cfg.target_update == 0:
+            target_model.load_state_dict(model.state_dict())
+
+    # todo: retornos

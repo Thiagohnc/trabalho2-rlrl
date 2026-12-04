@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import random
 
 import numpy as np
 import torch
@@ -24,16 +25,32 @@ class ReplayBuffer:
     """
 
     def __init__(self, capacity: int, obs_shape: tuple, obs_dtype, seed=None):
-        raise NotImplementedError
+        self.cap = capacity
+        self.obs = torch.tensor([], dtype=obs_dtype)
+        self.actions = torch.tensor([], dtype=torch.uint8)
+        self.rewards = torch.tensor([], dtype=torch.uint8)
+        self.next_obs = torch.tensor([], dtype=obs_dtype)
+        self.dones = torch.tensor([], dtype=torch.bool)
 
     def add(self, obs, action: int, reward: float, next_obs, done: bool):
+        # considerando que obs e action são tensores
+        self.obs = torch.cat([self.obs, torch.tensor(obs).cpu().unsqueeze(0)])[-self.cap:]
+        self.actions = torch.cat([self.actions, torch.tensor(action).cpu().unsqueeze(0)])[-self.cap:]
+        self.rewards = torch.cat([self.rewards, torch.tensor(reward).cpu().unsqueeze(0)])[-self.cap:]
+        self.next_obs = torch.cat([self.next_obs, torch.tensor(next_obs).cpu().unsqueeze(0)])[-self.cap:]
+        self.dones = torch.cat([self.dones, torch.tensor(done).cpu().unsqueeze(0)])[-self.cap:]
         raise NotImplementedError
 
     def sample(self, batch_size: int):
         """Returns arrays (obs, actions, rewards, next_obs, dones), each with batch_size rows."""
-        raise NotImplementedError
-
-
+        indices = random.sample(range(batch_size), self.obs.shape[0])
+        return (
+            self.obs[indices].to('cuda'),
+            self.actions[indices].to('cuda'),
+            self.rewards[indices].to('cuda'),
+            self.next_obs[indices].to('cuda'),
+            self.dones[indices].to('cuda')
+        )
 class MLPQNetwork(nn.Module):
     """Q-network for the compact state: (B, 114) float -> (B, n_actions).
 

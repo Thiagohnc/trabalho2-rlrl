@@ -39,7 +39,6 @@ class ReplayBuffer:
         self.rewards = torch.cat([self.rewards, torch.tensor(reward).cpu().unsqueeze(0)])[-self.cap:]
         self.next_obs = torch.cat([self.next_obs, torch.tensor(next_obs).cpu().unsqueeze(0)])[-self.cap:]
         self.dones = torch.cat([self.dones, torch.tensor(done).cpu().unsqueeze(0)])[-self.cap:]
-        raise NotImplementedError
 
     def sample(self, batch_size: int):
         """Returns arrays (obs, actions, rewards, next_obs, dones), each with batch_size rows."""

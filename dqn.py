@@ -25,24 +25,28 @@ class ReplayBuffer:
     """
 
     def __init__(self, capacity: int, obs_shape: tuple, obs_dtype, seed=None):
-        self.cap = capacity
-        self.obs = torch.tensor([], dtype=obs_dtype)
-        self.actions = torch.tensor([], dtype=torch.uint8)
-        self.rewards = torch.tensor([], dtype=torch.uint8)
-        self.next_obs = torch.tensor([], dtype=obs_dtype)
-        self.dones = torch.tensor([], dtype=torch.bool)
+        self.capacity = capacity
+        self.obs = torch.empty(capacity, *obs_shape, dtype=obs_dtype).cpu()
+        self.actions = torch.empty(capacity, dtype=torch.int64).cpu()
+        self.rewards = torch.empty(capacity, dtype=torch.float32).cpu()
+        self.next_obs = torch.empty(capacity, *obs_shape, dtype=obs_dtype).cpu()
+        self.dones = torch.empty(capacity, dtype=torch.bool).cpu()
+        self.count = 0
+        self.rng = random.Random(seed)
 
     def add(self, obs, action: int, reward: float, next_obs, done: bool):
         # considerando que obs e action são tensores
-        self.obs = torch.cat([self.obs, torch.tensor(obs).cpu().unsqueeze(0)])[-self.cap:]
-        self.actions = torch.cat([self.actions, torch.tensor(action).cpu().unsqueeze(0)])[-self.cap:]
-        self.rewards = torch.cat([self.rewards, torch.tensor(reward).cpu().unsqueeze(0)])[-self.cap:]
-        self.next_obs = torch.cat([self.next_obs, torch.tensor(next_obs).cpu().unsqueeze(0)])[-self.cap:]
-        self.dones = torch.cat([self.dones, torch.tensor(done).cpu().unsqueeze(0)])[-self.cap:]
+        i = self.count % self.capacity
+        self.obs[i] = torch.tensor(obs).cpu()
+        self.actions[i] = torch.tensor(action).cpu()
+        self.rewards[i] = torch.tensor(reward).cpu()
+        self.next_obs[i] = torch.tensor(next_obs).cpu()
+        self.dones[i] = torch.tensor(done).cpu()
+        self.count += 1
 
     def sample(self, batch_size: int):
         """Returns arrays (obs, actions, rewards, next_obs, dones), each with batch_size rows."""
-        indices = random.sample(range(batch_size), self.obs.shape[0])
+        indices = self.rng.sample(range(min(self.count, self.capacity)), batch_size)
         return (
             self.obs[indices].to('cuda'),
             self.actions[indices].to('cuda'),

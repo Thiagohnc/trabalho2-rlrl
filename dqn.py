@@ -110,7 +110,7 @@ class CNNQNetwork(nn.Module):
 
 @dataclass
 class DQNConfig:
-    total_steps: int = 500_000  # agent steps (x4 emulator frames with frameskip 4)
+    total_steps: int = 1_000_000  # agent steps (x4 emulator frames with frameskip 4)
     buffer_size: int = 100_000
     batch_size: int = 32
     lr: float = 1e-4
@@ -124,6 +124,74 @@ class DQNConfig:
     clip_reward: bool = True
     seed: int = 0
     device: str = "cuda"  # "cuda" or "mps" if available
+
+    eval_steps: int = 10_000
+    eval_freq: int = 10_000
+    eval_eps: float = 0.05
+
+    final_eval_episodes: int = 30
+    final_eval_episode_max_steps: int = 4_500
+
+
+def eval(env, model: nn.Module, cfg: DQNConfig, seed):
+    rewards = []
+    episode_reward = 0
+    rng = random.Random(seed)
+    observation, info = env.reset()
+    for _ in range(1, cfg.eval_steps + 1):
+        with torch.no_grad():
+            if rng.random() < cfg.eval_eps:
+                action = env.action_space.sample()
+            else:
+                action = model(torch.tensor(observation).to(cfg.device)).argmax().item()
+            observation, reward, terminated, truncated, info = env.step(action)
+            
+            episode_reward += reward
+
+            if terminated or truncated:
+                observation, info = env.reset()
+                rewards.append(episode_reward)
+                episode_reward = 0
+
+    return sum(rewards) / len(rewards), len(rewards)
+
+
+def final_eval(env, model: nn.Module, cfg: DQNConfig):
+    rewards = []
+    episode_reward = 0
+    observation, info = env.reset()
+    episode_steps = 0
+    for episode in range(1, cfg.final_eval_episodes + 1):
+        with torch.no_grad():
+            action = model(torch.tensor(observation).to(cfg.device)).argmax().item()
+            observation, reward, terminated, truncated, info = env.step(action)
+            
+            episode_reward += reward
+
+            if terminated or truncated:
+                observation, info = env.reset()
+                rewards.append(episode_reward)
+                episode_reward = 0
+
+    return sum(rewards) / len(rewards)
+
+
+def random_states(env, seed):
+    number_of_states = 50
+    steps = number_of_states * 1000
+    rng = random.Random(seed)
+    selected_steps = rng.sample(range(steps), number_of_states)
+    states = []
+
+    _, _ = env.reset()
+    for step in range(steps):
+        action = env.action_space.sample()
+        observation, _, _, _, _ = env.step(action)
+        if step in selected_steps:
+            states.append(observation)
+
+    return torch.tensor(states)
+        
 
 
 def train(env, model: nn.Module, cfg: DQNConfig, log_path: Path | None = None):
@@ -140,6 +208,8 @@ def train(env, model: nn.Module, cfg: DQNConfig, log_path: Path | None = None):
     master_rng = random.Random(cfg.seed)
     rng = random.Random(master_rng.getrandbits(64))
 
+    eval_states = random_states(copy.deepcopy(env), master_rng.getrandbits(64))
+
     model = model.to(cfg.device)
 
     target_model = copy.deepcopy(model)
@@ -155,8 +225,6 @@ def train(env, model: nn.Module, cfg: DQNConfig, log_path: Path | None = None):
 
     eps = cfg.eps_start
 
-    episode_reward = 0
-
     last_observation, info = env.reset()
     for step in range(1, cfg.total_steps + 1):
         with torch.no_grad():
@@ -167,14 +235,11 @@ def train(env, model: nn.Module, cfg: DQNConfig, log_path: Path | None = None):
             observation, reward, terminated, truncated, info = env.step(action)
             done = terminated or truncated or info["life_lost"]
 
-            episode_reward += reward
             r = np.sign(reward) if cfg.clip_reward else reward
             buffer.add(last_observation, action, r, observation, done)
 
             if terminated or truncated:
                 observation, info = env.reset()
-                print(f"{step},{episode_reward}")
-                episode_reward = 0
 
             last_observation = observation
 
@@ -201,5 +266,13 @@ def train(env, model: nn.Module, cfg: DQNConfig, log_path: Path | None = None):
 
         if step % cfg.target_update == 0:
             target_model.load_state_dict(model.state_dict())
+
+        if step % cfg.eval_freq == 0:
+            mean_eval_rw, episodes_eval = eval(copy.deepcopy(env), model, cfg, master_rng.getrandbits(64))
+            with torch.no_grad():
+                q_vals = model(eval_states.to(cfg.device))
+                q_vals = q_vals.max(1).values.mean().item
+
+            print(step, mean_eval_rw, episodes_eval, q_vals)
 
     # todo: retornos

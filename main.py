@@ -26,5 +26,3 @@ def train_mlp_without_bricks():
     cfg = DQNConfig
 
     train(env, model, cfg, log_folder = Path.cwd() / "MLP_no_bricks_output")
-
-train_mlp_without_bricks()
